@@ -235,8 +235,15 @@ def check_page():
 
 @app.route('/api/' + API_VERSION + '/getNodeIp', methods=["GET"])
 def get_node_ip():
-    remote_ip = request.remote_addr
-    return jsonify({"host_ip": remote_ip}), 200
+    # remote_ip = request.remote_addr
+    x_forwarded_for = request.headers.get('X-Forwarded-For')
+    if x_forwarded_for:
+        client_ip = x_forwarded_for.split(',')[0].strip()  # Take first IP
+    else:
+        client_ip = request.remote_addr  # Fallback to direct connection
+
+    return jsonify({"host_ip": client_ip}), 200
+    # return jsonify({"host_ip": remote_ip})
 
 @app.route('/api/' + API_VERSION + '/activate/<scarlet_id>', methods=["POST"])
 def activate_license(scarlet_id):
@@ -245,10 +252,10 @@ def activate_license(scarlet_id):
     scarlet_comp = scarlet_id.split(":")
 
     if len(scarlet_comp) <=1:
-        return jsonify({"scarlet_id_invalid":True}), 404
+        return jsonify({"status": False,"response": "scarlet_id_invalid"}), 404
 
     app_name = scarlet_comp[0]
-    scarlet_name = scarlet_comp[1]
+    scarlet_name = ":".join(scarlet_comp[1:])
 
     app_exists = mongo_connection.mongo_check_app_exists(app_name)
     if app_exists is True:

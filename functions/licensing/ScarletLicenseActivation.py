@@ -19,18 +19,25 @@ class ScarletLicenseActivation:
             raise Exception("REDIS_PORT not set in os.environ or manager.env")
         if "REDIS_AUTH_TOKEN" not in os.environ.keys():
             raise Exception("REDIS_AUTH_TOKEN not set in os.environ or manager.env")
-        if "KEYGEN_ADD_ACC_ID" not in os.environ.keys():
-            raise Exception("KEYGEN_ADD_ACC_ID not set in os.environ or manager.env")
-        if "CACHE_EXPIRE_TIME" not in os.environ.keys():
-            raise Exception("CACHE_EXPIRE_TIME not set in os.environ or manager.env")
 
-        self.expireTime = int(os.environ["CACHE_EXPIRE_TIME"])
-        self.KEYGEN_ACC_ID = os.environ["KEYGEN_ADD_ACC_ID"]
+        if "KEYGEN_ADD_ACC_ID" not in os.environ.keys():
+            print("INFO: using default KEYGEN_ADD_ACC_ID")
+            self.KEYGEN_ACC_ID = "34b683d0-6121-4a5a-ac92-ee6320611484"
+        else:
+            self.KEYGEN_ACC_ID = os.environ["KEYGEN_ADD_ACC_ID"]
+
+        if "CACHE_EXPIRE_TIME" not in os.environ.keys():
+            self.expireTime = 36000
+            print(f"INFO: using default CACHE_EXPIRE_TIME {self.expireTime}")
+        else:
+            self.expireTime = int(os.environ["CACHE_EXPIRE_TIME"])
+
         self.REDIS_HOST = os.environ["REDIS_HOST"]
         self.REDIS_PORT = os.environ["REDIS_PORT"]
         self.REDIS_PWD = os.environ["REDIS_AUTH_TOKEN"]
 
-    def acquireValidationCache(self,machine_fingerprint,license_key):
+
+    def acquireValidationCache(self,machine_fingerprint,license_key,force=False):
         try:
 
             r = redis.StrictRedis(
@@ -44,19 +51,29 @@ class ScarletLicenseActivation:
                 "error": "Trouble connecting to redis {}:{} with error {}".format(self.REDIS_HOST, self.REDIS_PORT,
                                                                                   str(e))}
 
-        if r.exists(str(machine_fingerprint)+"_validation_record"):
-            validation_record_obj = r.get(str(machine_fingerprint + "_validation_record"))
-            validation_record = pickle.loads(validation_record_obj)
+        if force:
+            if r.exists(str(machine_fingerprint)+"_validation_record"):
+                validation_record_obj = r.get(str(machine_fingerprint + "_validation_record"))
+                validation_record = pickle.loads(validation_record_obj)
 
+            else:
+                print("ValidationCacheMiss: machine_fingerprint {}".format(machine_fingerprint))
+                status, response = self.getRemoteValidationRecord(machine_fingerprint, license_key)
+                if not status:
+                    return status, response
+
+                validation_record = response["validation_record"]
+
+                r.set(str(machine_fingerprint)+"_validation_record", pickle.dumps(validation_record), ex=self.expireTime )
         else:
-            print("ValidationCacheMiss machine_fingerprint {}".format(machine_fingerprint))
+            print("ForceValidationCacheMiss: machine_fingerprint {}".format(machine_fingerprint))
             status, response = self.getRemoteValidationRecord(machine_fingerprint, license_key)
             if not status:
                 return status, response
 
             validation_record = response["validation_record"]
 
-        r.set(str(machine_fingerprint)+"_validation_record", pickle.dumps(validation_record), ex=self.expireTime )
+            r.set(str(machine_fingerprint) + "_validation_record", pickle.dumps(validation_record), ex=self.expireTime)
 
         return True, {"validation_record":validation_record}
 
@@ -140,6 +157,7 @@ class ScarletLicenseActivation:
         if not activation_is_required:
             return False, {"license_invalid":"reason : {}, detail: {}".format(validation_code,validation["meta"]["detail"])}
 
+
         return True,{"activation_required":validation}
 
     def keygen_activate(self,machine_fingerprint,license_key,validation,node_ip,app_name,scarlet_name):
@@ -188,6 +206,10 @@ class ScarletLicenseActivation:
             errs = activation["errors"]
             err_msg = ",".join(map(lambda e: "{} - {}".format(e["title"], e["detail"]).lower(),errs))
             return False, {"error": "license activation failed: {}".format(err_msg)}
+
+        status,response = self.acquireValidationCache(machine_fingerprint,license_key,force=True)
+        if not status:
+            return status, response
 
         return True, {"success":"license activated"}
 
